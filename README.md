@@ -87,8 +87,9 @@ Node 18+. Зависимостей всего три: `three`, `ws`, `lucide`. �
 
 ## Установка на машину со сканером
 
-Со страницы «Подключение» скачайте установщик под свою систему — или из
-терминала Linux:
+Готовые установщики — на странице
+[релизов](https://github.com/danilka-revin/micro-pide/releases) (v0.2.0).
+Со страницы «Подключение» их тоже можно скачать — или из терминала Linux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/danilka-revin/micro-pide/main/public/install/sense-studio-linux.sh -o sense-studio-linux.sh
