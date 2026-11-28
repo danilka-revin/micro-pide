@@ -1,7 +1,4 @@
 node_modules/
-dist/
-dist.old/
-.data/
-.update-cache/
+data/
 *.log
 .DS_Store

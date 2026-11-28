@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sense Studio — управление 3D-сканером и редактор мешей</title>
+  <meta name="description" content="Студия 3D-сканирования для 3D Systems Sense: сканирование, редактор мешей, библиотека, экспорт STL/OBJ/PLY">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233ec9b6' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 7V5a2 2 0 0 1 2-2h2'/%3E%3Cpath d='M17 3h2a2 2 0 0 1 2 2v2'/%3E%3Cpath d='M21 17v2a2 2 0 0 1-2 2h-2'/%3E%3Cpath d='M7 21H5a2 2 0 0 1-2-2v-2'/%3E%3Ccircle cx='12' cy='12' r='2.6' fill='%233ec9b6' stroke='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three.module.js",
+        "three/addons/": "/vendor/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main">
+      <header class="topbar" id="topbar"></header>
+      <section class="view" id="view"></section>
+      <footer class="statusbar" id="statusbar"></footer>
+    </div>
+  </div>
+  <div id="overlays"></div>
+  <div class="drop-veil" id="dropVeil">
+    <div class="drop-card">
+      <div class="drop-icon" id="dropIcon"></div>
+      <div class="drop-title">Отпустите файл</div>
+      <div class="drop-sub">OBJ, STL или PLY — откроется в редакторе</div>
+    </div>
+  </div>
+  <noscript>Для работы Sense Studio нужен JavaScript.</noscript>
+  <script src="/vendor/lucide.umd.js"></script>
+  <script type="module" src="/js/main.mjs"></script>
+</body>
+</html>
