@@ -137,7 +137,12 @@ const server = http.createServer(async (req, res) => {
       const file = resolveStatic(p);
       if (file && fs.existsSync(file) && fs.statSync(file).isFile()) {
         const ext = path.extname(file).toLowerCase();
-        res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600' });
+        res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        // код интерфейса всегда свежий — приложение обновляется с GitHub и
+        // перезагружает страницу; часовой кэш CSS/JS ломает обновление
+        'Cache-Control': ['.html', '.css', '.js', '.mjs', '.json', '.map'].includes(ext) ? 'no-store' : 'public, max-age=86400',
+      });
         return fs.createReadStream(file).pipe(res);
       }
       if (!p.startsWith('/api/')) {

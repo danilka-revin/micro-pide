@@ -10,8 +10,8 @@
 # ============================================================
 set -euo pipefail
 
-REPO="danilka-revin/micro-pide"
-BRANCH="main"
+REPO="${SENSE_STUDIO_REPO:-danilka-revin/micro-pide}"
+BRANCH="${SENSE_STUDIO_BRANCH:-main}"
 APP_DIR="${SENSE_STUDIO_HOME:-$HOME/.local/share/sense-studio}"
 PORT="${SENSE_STUDIO_PORT:-3000}"
 NODE_FALLBACK_VERSION="v22.11.0"
@@ -97,8 +97,8 @@ SRC=$(find "$WORK" -mindepth 1 -maxdepth 1 -type d | head -1)
 
 # Запоминаем коммит для кнопки обновления
 say "Определяю версию (последний коммит main)"
-SHA=$(curl -fsSL "https://api.github.com/repos/${REPO}/commits/${BRANCH}" \
-      | grep -m1 '"sha"' | cut -d'"' -f4 || true)
+API_JSON=$(curl -fsSL "https://api.github.com/repos/${REPO}/commits/${BRANCH}" || true)
+SHA=$(printf '%s' "$API_JSON" | grep -m1 '"sha"' | cut -d'"' -f4 || true)
 SHA=${SHA:-unknown}
 
 # Сохраняем пользовательские данные (сканы) и node_modules
@@ -115,12 +115,9 @@ cp -a "$SRC/." "$APP_DIR/"
 if [ -d "$KEEP/data" ]; then mv "$KEEP/data" "$APP_DIR/data"; fi
 if [ -d "$KEEP/node_modules" ]; then mv "$KEEP/node_modules" "$APP_DIR/node_modules"; fi
 
+mkdir -p "$APP_DIR/data"
 printf '{\n  "sha": "%s",\n  "updatedAt": "%s",\n  "by": "linux-installer"\n}\n' \
-  "$SHA" "$(date -Iseconds)" > "$APP_DIR/data/version.json" 2>/dev/null || {
-  mkdir -p "$APP_DIR/data"
-  printf '{\n  "sha": "%s",\n  "updatedAt": "%s",\n  "by": "linux-installer"\n}\n' \
-    "$SHA" "$(date -Iseconds)" > "$APP_DIR/data/version.json"
-}
+  "$SHA" "$(date -Iseconds)" > "$APP_DIR/data/version.json"
 
 # ---------- 4. Зависимости ----------
 say "Ставлю зависимости (npm install)"
@@ -135,9 +132,12 @@ disown || true
 sleep 1.5
 
 if command -v curl >/dev/null 2>&1; then
-  curl -fsS "http://localhost:${PORT}/api/health" >/dev/null 2>&1 \
-    && say "Сервер отвечает" \
-    || warn "Сервер пока не ответил — смотрите лог: $APP_DIR/sense-studio.log"
+  if curl -fsS "http://localhost:${PORT}/api/health" >/dev/null 2>&1 \
+     && kill -0 "$(cat "$APP_DIR/sense-studio.pid" 2>/dev/null)" 2>/dev/null; then
+    say "Сервер отвечает"
+  else
+    warn "Сервер пока не ответил — смотрите лог: $APP_DIR/sense-studio.log"
+  fi
 fi
 
 if [ "$NO_OPEN" -eq 0 ]; then

@@ -72,7 +72,8 @@ if defined NODEOK (
 
 rem ---------- 3. Остановить старый экземпляр ----------
 taskkill /FI "WINDOWTITLE eq Sense Studio*" /F >nul 2>nul
-wmic process where "CommandLine like '%%sense-studio%%server.mjs' and Name like 'node%%'" delete >nul 2>nul
+rem WMIC есть не во всех Windows 11 (24H2+) — дублируем через PowerShell
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'SenseStudio' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>nul
 
 rem ---------- 4. Скачать и заменить ----------
 echo [..] Скачиваю Sense Studio (ветка main с GitHub)
@@ -95,10 +96,8 @@ if not defined SRC (
   exit /b 1
 )
 
-rem Сохраняем данные (сканы) и node_modules
-if exist "%APPDIR%\SenseStudio" (
-  if exist "%APPDIR%\data" move "%APPDIR%\data" "%TEMP%\sense-keep-data" >nul
-)
+rem Сохраняем данные (сканы) и версию
+if exist "%APPDIR%\data" move "%APPDIR%\data" "%TEMP%\sense-keep-data" >nul
 if exist "%APPDIR%" rd /s /q "%APPDIR%"
 mkdir "%APPDIR%"
 echo [..] Распаковываю
@@ -122,7 +121,7 @@ if errorlevel 1 (
 
 rem ---------- 6. Запуск ----------
 echo [..] Открываю http://localhost:%PORT% в браузере
-start "" cmd /c "title Sense Studio && node server\server.mjs"
+start "" cmd /c "title Sense Studio && set PORT=%PORT%&& node server\server.mjs"
 timeout /t 2 /nobreak >nul
 start "" "http://localhost:%PORT%"
 popd

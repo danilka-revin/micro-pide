@@ -63,6 +63,7 @@ export function apply() {
   const root = document.documentElement;
   root.dataset.theme = state.theme;
   root.dataset.density = state.density === 'compact' ? 'compact' : 'cozy';
+  root.dataset.sidebar = state.sidebarCollapsed ? 'collapsed' : 'expanded';
   root.style.setProperty('--accent', state.accent);
   const lum = luminance(state.accent);
   root.style.setProperty('--accent-ink', lum > 0.45 ? '#0e1513' : '#f2f2f2');
