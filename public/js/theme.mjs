@@ -11,6 +11,7 @@ export const DEFAULTS = {
   grid: true,
   pointSize: 2.2,
   autoSave: true,
+  sidebarCollapsed: false,  // панель свернута до иконок
 };
 
 export const THEMES = [

@@ -44,8 +44,8 @@ const viewRoot = document.getElementById('view');
 function buildSidebar() {
   sidebar.innerHTML = `
     <div class="nav-brand">
-      <div class="brand-mark">${icon('ScanLine', 16)}</div>
-      <div>
+      <div class="brand-mark" title="Sense Studio">${icon('ScanLine', 16)}</div>
+      <div class="brand-text">
         <div class="brand-name">Sense Studio</div>
         <div class="brand-sub">3D-сканер · редактор</div>
       </div>
@@ -60,14 +60,14 @@ function buildSidebar() {
       <span class="nav-update-label">Проверить обновления</span>
     </button>
     <div class="nav-foot">
-      <div class="nav-device" id="navDeviceState"><span class="dot"></span><span>Сканер: проверяю…</span></div>
+      <div class="nav-device" id="navDeviceState" title="Статус сканера"><span class="dot"></span><span>Сканер: проверяю…</span></div>
       <div class="nav-version" id="navVersion">v0.2.0</div>
     </div>
   `;
   const ws = sidebar.querySelector('#navWorkspace');
   const dv = sidebar.querySelector('#navDevice');
   for (const [id, v] of Object.entries(VIEWS)) {
-    const row = el(`<button class="nav-row ${state.view === id ? 'active' : ''}" data-nav="${id}">
+    const row = el(`<button class="nav-row ${state.view === id ? 'active' : ''}" data-nav="${id}" title="${v.title}">
       <span class="nav-ico">${icon(v.icon, 16)}</span><span>${v.title}</span>
     </button>`);
     row.addEventListener('click', () => navigate(id));
@@ -217,9 +217,13 @@ function buildTopbar() {
     </div>
     <span class="topbar-fill"></span>
     <span class="chip" id="deviceChip"><span class="dot"></span>${icon('Usb', 14)} <b>…</b></span>
+    <button class="iconbtn" id="sidebarBtn" title="${getSettings().sidebarCollapsed ? 'Развернуть панель' : 'Свернуть панель до иконок'}">${icon('PanelLeft', 16)}</button>
     <button class="iconbtn" id="themeBtn" title="Светлая или тёмная тема">${icon(isDark() ? 'Sun' : 'Moon', 16)}</button>
     <button class="iconbtn" data-nav="settings" title="Настройки">${icon('Settings2', 16)}</button>
   `;
+  topbar.querySelector('#sidebarBtn').addEventListener('click', () => {
+    setSettings({ sidebarCollapsed: !getSettings().sidebarCollapsed });
+  });
   topbar.querySelector('#themeBtn').addEventListener('click', () => {
     const order = ['graphite-dark', 'ink-dark', 'graphite-light', 'warm-light'];
     const cur = order.indexOf(getSettings().theme);
