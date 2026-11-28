@@ -278,7 +278,7 @@ export function renderScanView(root, { state }) {
         break;
       case 'scan-points':
         onPoints(msg);
-        mPoints.textContent = fmtNum((vp._cloudCount || 0));
+        mPoints.textContent = theme.fmtNum((vp._cloudCount || 0));
         break;
       case 'scan-progress': {
         progressFill.style.width = Math.round(msg.progress * 100) + '%';
@@ -303,9 +303,9 @@ export function renderScanView(root, { state }) {
         if (result) {
           const bb = bboxOf(result.mesh);
           view.querySelector('#resultStats').innerHTML =
-            statCell('Вершины', fmtNum(result.mesh.positions.length / 3)) +
-            statCell('Треугольники', fmtNum(result.mesh.indices.length / 3)) +
-            statCell('Габариты', `${fmtLen(bb.size[0])} × ${fmtLen(bb.size[2])}`) +
+            statCell('Вершины', theme.fmtNum(result.mesh.positions.length / 3)) +
+            statCell('Треугольники', theme.fmtNum(result.mesh.indices.length / 3)) +
+            statCell('Габариты', `${theme.fmtLen(bb.size[0])} × ${theme.fmtLen(bb.size[2])}`) +
             statCell('Объём', volumeOf(result.mesh).toFixed(2) + ' см³');
           resultCard.style.display = '';
           vp.setMode('solid');

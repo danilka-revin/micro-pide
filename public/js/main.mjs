@@ -1,10 +1,10 @@
 // Точка входа: оболочка (сайдбар, топбар, статусбар), маршрутизация экранов,
-// перетаскивание файлов, связь с сервером.
+// перетаскивание файлов, обновление с GitHub, связь с сервером.
 
 import { icon, el } from './icons.mjs';
 import { loadSettings, get as getSettings, set as setSettings, fmtNum, fmtLen, subscribe } from './theme.mjs';
 import { api, connectWS, onScanEvent } from './api.mjs';
-import { toast, promptDialog } from './widgets.mjs';
+import { toast, promptDialog, dialog } from './widgets.mjs';
 import { bboxOf, volumeOf, importFile } from './meshtools.mjs';
 import { renderScanView } from './scanview.mjs';
 import { renderEditorView } from './editorview.mjs';
@@ -30,7 +30,7 @@ const state = {
   editorViewport: null,
   current: null, // {destroy}
   backendLabel: 'демо',
-  fps: 60,
+  updateAvailable: null, // результат /api/update/check
 };
 
 loadSettings();
@@ -55,9 +55,13 @@ function buildSidebar() {
     <div class="nav-section-label">Прибор</div>
     <div id="navDevice"></div>
     <div class="nav-fill"></div>
+    <button class="nav-row nav-update" id="navUpdateBtn" title="Обновление с GitHub (ветка main)">
+      <span class="nav-ico">${icon('RefreshCw', 16)}</span>
+      <span class="nav-update-label">Проверить обновления</span>
+    </button>
     <div class="nav-foot">
-      <div class="nav-device" id="navDeviceState"><span class="dot ok"></span><span>Сканер: ${state.backendLabel}</span></div>
-      <div class="nav-version">v0.1.0 · офлайн, без аккаунтов</div>
+      <div class="nav-device" id="navDeviceState"><span class="dot"></span><span>Сканер: проверяю…</span></div>
+      <div class="nav-version" id="navVersion">v0.2.0</div>
     </div>
   `;
   const ws = sidebar.querySelector('#navWorkspace');
@@ -69,6 +73,139 @@ function buildSidebar() {
     row.addEventListener('click', () => navigate(id));
     (v.section === 'workspace' ? ws : dv).appendChild(row);
   }
+  sidebar.querySelector('#navUpdateBtn').addEventListener('click', () => openUpdateDialog());
+  paintUpdateBtn();
+}
+
+// ---------- Обновление с GitHub ----------
+function paintUpdateBtn() {
+  const btn = sidebar.querySelector('#navUpdateBtn');
+  if (!btn) return;
+  const label = btn.querySelector('.nav-update-label');
+  const r = state.updateAvailable;
+  btn.classList.toggle('attention', !!(r?.ok && r.updateAvailable));
+  btn.classList.toggle('busy', !!(r && !r.ok));
+  if (!r) label.textContent = 'Проверить обновления';
+  else if (!r.ok) label.textContent = 'Обновление: сервер GitHub недоступен';
+  else if (r.gitCheckout) label.textContent = 'Обновления: git-клон (git pull)';
+  else if (r.updateAvailable) label.textContent = `Обновление готово · ${r.latest.shaShort}`;
+  else label.textContent = `Актуальная версия · ${r.current.shaShort || '—'}`;
+}
+
+async function checkForUpdates({ silent = true } = {}) {
+  try {
+    const r = await api.updateCheck();
+    const was = state.updateAvailable?.updateAvailable;
+    state.updateAvailable = r;
+    paintUpdateBtn();
+    if (!silent && !r.ok) toast('GitHub недоступен: ' + r.error, 'err');
+    if (!silent && r.ok && !r.updateAvailable) toast('У вас последняя версия · ' + (r.current.shaShort || ''), 'ok');
+    if (r.ok && r.updateAvailable && !was && silent) {
+      toast(`Новая версия на main: ${r.latest.shaShort} — «Обновить» в меню слева`, 'info', 5200);
+    }
+    return r;
+  } catch (err) {
+    state.updateAvailable = { ok: false, error: String(err.message || err), updateAvailable: false };
+    paintUpdateBtn();
+    return state.updateAvailable;
+  }
+}
+
+async function openUpdateDialog() {
+  const r = state.updateAvailable?.ok ? state.updateAvailable : await checkForUpdates({ silent: false });
+  if (!r.ok) return;
+
+  if (r.gitCheckout) {
+    dialog({
+      title: 'Это git-клон',
+      text: 'Приложение запущено из git-каталога, кнопка установки отключена, чтобы не смешивать версии. Обновляйтесь через git pull — кнопка подхватит новый SHA автоматически.',
+      actions: [{ label: 'Понятно', value: true, kind: 'btn-primary', primary: true }],
+    });
+    return;
+  }
+
+  const d = dialog({
+    title: r.updateAvailable ? 'Доступно обновление' : 'Версия актуальна',
+    text: r.updateAvailable
+      ? `Установлен коммит ${r.current.shaShort || 'неизвестно'}, на main — ${r.latest.shaShort}. «Новой версией» считается любой новый коммит в main.`
+      : `На main нет ничего новее установленной версии${r.current.shaShort ? ` (${r.current.shaShort})` : ''}.`,
+    bodyHtml: `
+      <div class="upd-meta">
+        <div class="upd-row"><span>Установлено</span><b class="mono">${r.current.shaShort || '—'}</b><span class="muted">${r.current.source || ''}</span></div>
+        <div class="upd-row"><span>На ветке main</span><b class="mono">${r.latest?.shaShort || '—'}</b><span class="muted">${r.latest?.committedAt ? new Date(r.latest.committedAt).toLocaleString('ru-RU') : ''}</span></div>
+        ${r.latest?.message ? `<div class="upd-commit mono">${r.latest.message.replace(/</g, '&lt;')}</div>` : ''}
+      </div>`,
+    actions: r.updateAvailable
+      ? [
+          { label: 'Позже', value: false },
+          { label: 'Скачать и установить', value: 'run', kind: 'btn-primary', primary: true },
+        ]
+      : [
+          { label: 'Закрыть', value: false },
+          { label: 'Проверить снова', value: 'recheck', primary: true },
+        ],
+  });
+  const choice = await d;
+  if (choice === 'recheck') { checkForUpdates({ silent: false }); return; }
+  if (choice === 'run') runUpdateFlow(r);
+}
+
+async function runUpdateFlow(checkResult) {
+  const start = await api.updateRun();
+  if (!start.ok) { toast(start.error, 'err'); return; }
+  const targetSha = checkResult.latest.sha;
+
+  // Прогресс в отдельном оверлее
+  const veil = el(`<div class="dialog-veil"><div class="dialog" style="width:520px">
+    <div class="dialog-title">Обновление Sense Studio</div>
+    <div class="dialog-text" id="updStage">Подготовка…</div>
+    <div class="progress" style="margin-bottom:12px"><i id="updBar" style="width:8%"></i></div>
+    <pre class="code upd-log mono" id="updLog"></pre>
+    <div class="dialog-actions"><button class="btn" id="updClose" disabled>Ждите…</button></div>
+  </div></div>`);
+  document.body.appendChild(veil);
+  const stageEl = veil.querySelector('#updStage');
+  const barEl = veil.querySelector('#updBar');
+  const logEl = veil.querySelector('#updLog');
+  const closeBtn = veil.querySelector('#updClose');
+
+  const STAGE_PCT = { 'проверка': 12, 'скачивание': 32, 'распаковка': 55, 'установка файлов': 72, 'зависимости': 90, 'перезапуск': 97 };
+  const timer = setInterval(async () => {
+    let st;
+    try { st = await api.updateStatus(); } catch { return; }
+    stageEl.textContent = 'Этап: ' + (st.stage || '…');
+    barEl.style.width = (STAGE_PCT[st.stage] || 10) + '%';
+    logEl.textContent = (st.log || []).join('\n');
+    logEl.scrollTop = logEl.scrollHeight;
+    if (!st.running) {
+      clearInterval(timer);
+      if (st.state === 'error') {
+        stageEl.textContent = 'Ошибка: ' + (st.error || '');
+        closeBtn.disabled = false;
+        closeBtn.textContent = 'Закрыть';
+        closeBtn.addEventListener('click', () => veil.remove(), { once: true });
+        return;
+      }
+      barEl.style.width = '100%';
+      // Сервер перезапускается — ждём новую сборку
+      stageEl.textContent = st.targetShaShort
+        ? `Сервер перезапускается — жду сборку ${st.targetShaShort}…`
+        : 'Сервер перезапускается…';
+      closeBtn.disabled = false;
+      closeBtn.textContent = 'Скрыть';
+      closeBtn.addEventListener('click', () => { veil.remove(); clearInterval(waitTimer); }, { once: true });
+      const waitTimer = setInterval(async () => {
+        try {
+          const h = await api.health();
+          if (h.build?.sha === targetSha) {
+            clearInterval(waitTimer);
+            stageEl.textContent = 'Готово — новая версия работает. Обновляю страницу…';
+            setTimeout(() => location.reload(), 900);
+          }
+        } catch { /* сервер ещё поднимается */ }
+      }, 900);
+    }
+  }, 900);
 }
 
 // ---------- Топбар ----------
@@ -79,14 +216,14 @@ function buildTopbar() {
       <div class="topbar-sub" id="topbarSub"></div>
     </div>
     <span class="topbar-fill"></span>
-    <span class="chip" id="deviceChip"><span class="dot ok"></span>${icon('Usb', 14)} <b>${state.backendLabel}</b></span>
+    <span class="chip" id="deviceChip"><span class="dot"></span>${icon('Usb', 14)} <b>…</b></span>
     <button class="iconbtn" id="themeBtn" title="Светлая или тёмная тема">${icon(isDark() ? 'Sun' : 'Moon', 16)}</button>
     <button class="iconbtn" data-nav="settings" title="Настройки">${icon('Settings2', 16)}</button>
   `;
   topbar.querySelector('#themeBtn').addEventListener('click', () => {
     const order = ['graphite-dark', 'ink-dark', 'graphite-light', 'warm-light'];
     const cur = order.indexOf(getSettings().theme);
-    setThemeSafe(order[(cur + 1) % order.length]);
+    setSettings({ theme: order[(cur + 1) % order.length] });
   });
   topbar.querySelector('[data-nav="settings"]').addEventListener('click', () => navigate('settings'));
   updateTopbarSub();
@@ -96,16 +233,11 @@ function isDark() {
   return ['graphite-dark', 'ink-dark'].includes(getSettings().theme);
 }
 
-function setThemeSafe(theme) {
-  setSettings({ theme });
-  navigate(state.view);
-}
-
 const SUBS = {
   scan: 'живой облак точек и сессия съёмки',
   editor: 'выделение, правки поверхности, экспорт',
   library: 'сохранённые сканы на сервере студии',
-  hardware: 'бэкенды, USB-устройства, инструкции',
+  hardware: 'бэкенды, USB-устройства, установщики',
   settings: 'тема, акцент, единицы, данные',
 };
 
@@ -125,7 +257,7 @@ function buildStatusbar() {
     <span class="fill"></span>
     <span class="st" id="stFps"><b>60</b> fps</span>
     <span class="sep"></span>
-    <span class="st">сервер: <b>${state.backendLabel}</b></span>
+    <span class="st" id="stBuild">сборка: —</span>
   `;
 }
 
@@ -144,6 +276,26 @@ function updateMeshStats(mesh) {
   statusBar.querySelector('#stVol').innerHTML = `объём <b>${volumeOf(mesh).toFixed(1)}</b> см³`;
 }
 
+// ---------- Индикатор сканера ----------
+async function refreshDeviceBadge() {
+  let r;
+  try { r = await api.devices(); } catch { return; }
+  const nav = document.getElementById('navDeviceState');
+  const chip = document.getElementById('deviceChip');
+  let dot = 'ok', label = 'демо-сканер';
+  if (r.scannerReady) {
+    label = r.scannerHint;
+  } else if (r.scannerBlocker) {
+    dot = 'busy';
+    label = 'сканер есть — нужна библиотека';
+  } else {
+    dot = '';
+    label = 'демо-сканер';
+  }
+  if (nav) nav.innerHTML = `<span class="dot ${dot}"></span><span>Сканер: ${label}</span>`;
+  if (chip) chip.innerHTML = `<span class="dot ${dot}"></span>${icon('Usb', 14)} <b>${label}</b>`;
+}
+
 // ---------- Маршрутизация ----------
 function navigate(id) {
   if (!VIEWS[id]) return;
@@ -151,7 +303,7 @@ function navigate(id) {
   if (state.current?.destroy) state.current.destroy();
   state.current = null;
   viewRoot.innerHTML = '';
-  sidebar.querySelectorAll('.nav-row').forEach((r) => r.classList.toggle('active', r.dataset.nav === id));
+  sidebar.querySelectorAll('[data-nav]').forEach((r) => r.classList.toggle('active', r.dataset.nav === id));
   const t = topbar.querySelector('.topbar-title');
   if (t) t.textContent = VIEWS[id].title;
   updateTopbarSub();
@@ -173,7 +325,8 @@ app.setFps = (fps) => {
   const elx = statusBar.querySelector('#stFps');
   if (elx) elx.innerHTML = `<b>${fps}</b> fps`;
 };
-app.openEditor = (mesh, name, opts = {}) => {
+app.refreshDeviceBadge = refreshDeviceBadge;
+app.openEditor = (mesh, name) => {
   state.mesh = mesh;
   state.meshName = name || 'Скан';
   navigate('editor');
@@ -234,27 +387,24 @@ buildTopbar();
 buildStatusbar();
 connectWS();
 
-// Определяем, есть ли реальный сканер — для бейджа устройства
-api.devices().then((r) => {
-  const ready = r.backends.filter((b) => b.status === 'ready' && b.id !== 'demo');
-  if (r.devices.length && ready.length) {
-    state.backendLabel = ready[0].name;
-    const chip = document.getElementById('deviceChip');
-    const nav = document.getElementById('navDeviceState');
-    if (chip) chip.innerHTML = `<span class="dot ok"></span>${icon('Usb', 14)} <b>${r.devices[0].hint}</b>`;
-    if (nav) nav.innerHTML = `<span class="dot ok"></span><span>Сканер: ${r.devices[0].hint}</span>`;
-    const sb = statusBar.querySelectorAll('.st');
-    if (sb.length) sb[sb.length - 1].innerHTML = `сервер: <b>${ready[0].name}</b>`;
-  } else if (r.devices.length) {
-    const nav = document.getElementById('navDeviceState');
-    if (nav) nav.innerHTML = `<span class="dot busy"></span><span>Сканер найден — нужна библиотека</span>`;
-  }
+// Версия и сборка в сайдбаре и статусбаре
+api.health().then((h) => {
+  const v = sidebar.querySelector('#navVersion');
+  if (v) v.textContent = `v${h.version} · ${h.build?.shaShort || 'сборка —'} · офлайн`;
+  const sb = statusBar.querySelector('#stBuild');
+  if (sb) sb.innerHTML = `сборка: <b>${h.build?.shaShort || '—'}</b> (${h.build?.source || '—'})`;
 }).catch(() => { /* сервер мог быть ещё не готов */ });
+
+refreshDeviceBadge();
+setInterval(refreshDeviceBadge, 12000);
+
+checkForUpdates({ silent: true });
+setInterval(() => checkForUpdates({ silent: true }), 5 * 60 * 1000);
 
 onScanEvent((msg) => {
   if (msg.type === 'ws-close') {
     const nav = document.getElementById('navDeviceState');
-    if (nav) nav.innerHTML = `<span class="dot err"></span><span>Сервер отключён</span>`;
+    if (nav) nav.innerHTML = `<span class="dot err"></span><span>Сервер отключён — перезапустите студию</span>`;
   }
 });
 

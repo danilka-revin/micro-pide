@@ -44,8 +44,21 @@ viewport сканера.
 - диагностика: студия честно показывает, что найдено, а что нужно поставить.
 
 **Оформление**
+- шрифты IBM Plex Sans + JetBrains Mono (variable, кириллица, OFL 1.1 —
+  лежат в `public/fonts`, офлайн без CDN);
 - 4 темы (Графит, Ink, Графит светлый, Тёплая бумага), свой акцент,
   компактная плотность, единицы мм/см, экспорт/импорт настроек файлом.
+
+**Обновление и установка**
+- установщики для Linux (`public/install/sense-studio-linux.sh`) и Windows
+  (`public/install/SenseStudio-Setup.cmd`): ставят Node.js, качают приложение
+  с GitHub, устанавливают зависимости, запускают студию и открывают браузер;
+  повторный запуск = обновление;
+- кнопка «Обновление» в студии: за новую версию считается любой коммит в
+  `main` — проверка раз в 5 минут, скачивание tarball, копирование файлов
+  поверх (папка `data` со сканами сохраняется), `npm install`, перезапуск
+  сервера и автообновление страницы. В git-клоне кнопка подсказывает
+  использовать `git pull`.
 
 ## Запуск
 
@@ -56,6 +69,20 @@ npm start          # http://localhost:3000
 
 Node 18+. Зависимостей всего три: `three`, `ws`, `lucide`. Сборки и
 транспиляции нет — клиент работает на ES-модулях и import maps.
+
+## Установка на машину со сканером
+
+Со страницы «Подключение» скачайте установщик под свою систему — или из
+терминала Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/danilka-revin/micro-pide/main/public/install/sense-studio-linux.sh -o sense-studio-linux.sh
+bash sense-studio-linux.sh
+```
+
+Установщик ставит Node 22 (apt/dnf/pacman или tarball с nodejs.org),
+приложение кладёт в `~/.local/share/sense-studio` (Linux) или
+`%LOCALAPPDATA%\SenseStudio` (Windows) и открывает `http://localhost:3000`.
 
 ## Как подключить настоящий сканер
 
@@ -79,11 +106,14 @@ Node 18+. Зависимостей всего три: `three`, `ws`, `lucide`. �
 
 ```
 server/
-  server.mjs     HTTP-статика + REST + WebSocket
-  devices.mjs    бэкенды и USB-детект (lsusb/system_profiler, OpenNI2/librealsense)
+  server.mjs     HTTP-статика + REST + WebSocket + маршруты обновления
+  devices.mjs    USB-детект: Linux /sys/bus/usb (+lsusb), Windows PowerShell, macOS system_profiler
   scanner.mjs    демо-сканер: синтез облака и меша, проходы, шум, дыры
   scans.mjs      библиотека: data/scans/<id>/ (meta.json + mesh.bin, формат SMESH)
+  updater.mjs    обновление с GitHub main: проверка SHA → tarball → npm install → перезапуск
 public/
+  fonts/         IBM Plex Sans + JetBrains Mono (variable, OFL 1.1)
+  install/       sense-studio-linux.sh, SenseStudio-Setup.cmd
   js/
     viewport.mjs   three.js сцена: точки, меш, выделение, линейка, шкала
     meshtools.mjs  алгоритмы: дыры, сглаживание, упрощение, компоненты, STL/OBJ/PLY

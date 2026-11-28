@@ -103,6 +103,9 @@ export const api = {
   scans: () => req('/api/scans'),
   deleteScan: (id) => req(`/api/scans/${id}`, { method: 'DELETE' }),
   renameScan: (id, name) => req(`/api/scans/${id}/rename`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }),
+  updateCheck: () => req('/api/update/check'),
+  updateRun: () => req('/api/update/run', { method: 'POST' }),
+  updateStatus: () => req('/api/update/status'),
 
   saveScan: async ({ name, params, stats, thumbnail, mesh }) => {
     const meshB64 = encodeMesh(mesh);

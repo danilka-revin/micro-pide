@@ -8,13 +8,17 @@ import { WebSocketServer } from 'ws';
 import { getDeviceReport } from './devices.mjs';
 import { startScan, stopScan, cleanup, OBJECT_LIST } from './scanner.mjs';
 import { saveScan, listScans, readMesh, deleteScan, renameScan } from './scans.mjs';
+import { checkUpdate, runUpdate, updateStatus, getBuildInfo } from './updater.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
-const VERSION = '0.1.0';
+let VERSION = '0.1.0';
+try {
+  VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || VERSION;
+} catch { /* остаёмся на дефолте */ }
 const STARTED = Date.now();
 
 const MIME = {
@@ -29,6 +33,11 @@ const MIME = {
   '.bin': 'application/octet-stream',
   '.woff2': 'font/woff2',
   '.map': 'application/json',
+  '.sh': 'text/x-shellscript; charset=utf-8',
+  '.cmd': 'text/plain; charset=utf-8',
+  '.bat': 'text/plain; charset=utf-8',
+  '.ps1': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 // Виртуальные пути: /vendor/* отдаёт модули из node_modules
@@ -79,7 +88,18 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   try {
     if (p === '/api/health') {
-      return json(res, 200, { ok: true, name: 'Sense Studio', version: VERSION, uptime: Math.round((Date.now() - STARTED) / 1000), node: process.version });
+      const build = getBuildInfo();
+      return json(res, 200, { ok: true, name: 'Sense Studio', version: VERSION, build, uptime: Math.round((Date.now() - STARTED) / 1000), node: process.version });
+    }
+    if (p === '/api/update/check' && req.method === 'GET') {
+      return json(res, 200, await checkUpdate({ force: url.searchParams.has('force') }));
+    }
+    if (p === '/api/update/run' && req.method === 'POST') {
+      const r = await runUpdate();
+      return json(res, r.ok ? 200 : 409, r);
+    }
+    if (p === '/api/update/status' && req.method === 'GET') {
+      return json(res, 200, updateStatus());
     }
     if (p === '/api/devices' && req.method === 'GET') {
       return json(res, 200, await getDeviceReport());
@@ -161,7 +181,23 @@ const interval = setInterval(() => {
 }, 30000);
 interval.unref();
 
-server.listen(PORT, HOST, () => {
-  console.log(`Sense Studio ${VERSION} — http://localhost:${PORT}`);
-  console.log(`Статика: ${PUBLIC}`);
-});
+// Слушаем порт с повторами: updater перезапускает сервер, и новый процесс
+// может стартовать, пока старый ещё не отпустил порт.
+let listenAttempts = 20;
+function listen() {
+  server.once('error', (err) => {
+    if (err.code === 'EADDRINUSE' && listenAttempts-- > 0) {
+      console.log(`Порт ${PORT} занят — повтор через 1 с (${listenAttempts} попыток осталось)`);
+      setTimeout(listen, 1000);
+    } else {
+      console.error('Сервер не смог слушать порт:', err.message);
+      process.exit(1);
+    }
+  });
+  server.listen(PORT, HOST, () => {
+    const build = getBuildInfo();
+    console.log(`Sense Studio ${VERSION} — http://localhost:${PORT}`);
+    console.log(`Сборка: ${build.shaShort || '—'} (${build.source}) · статика: ${PUBLIC}`);
+  });
+}
+listen();

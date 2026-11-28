@@ -1,10 +1,14 @@
 {
   "name": "sense-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Sense Studio — студия 3D-сканирования для 3D Systems Sense: управление сканером, редактор мешей, библиотека сканов",
   "type": "module",
   "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/danilka-revin/micro-pide.git"
+  },
   "engines": {
     "node": ">=18"
   },

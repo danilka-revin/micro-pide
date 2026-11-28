@@ -12,4 +12,6 @@ export const app = {
   setMeshStats: (mesh) => {},
   setFps: (fps) => {},
   setBackend: (label) => {},
+  /** обновить индикатор сканера в сайдбаре */
+  refreshDeviceBadge: () => {},
 };
