@@ -154,6 +154,9 @@ async function runUpdateFlow(checkResult) {
   const start = await api.updateRun();
   if (!start.ok) { toast(start.error, 'err'); return; }
   const targetSha = checkResult.latest.sha;
+  // Метка ожидания: страница перезагружается сама, как только сервер
+  // поднимется на новой сборке — даже если оверлей закрыли раньше времени.
+  try { localStorage.setItem('ss-pending-sha', targetSha); } catch { /* приватный режим */ }
 
   // Прогресс в отдельном оверлее
   const veil = el(`<div class="dialog-veil"><div class="dialog" style="width:520px">
@@ -180,6 +183,7 @@ async function runUpdateFlow(checkResult) {
     if (!st.running) {
       clearInterval(timer);
       if (st.state === 'error') {
+        try { localStorage.removeItem('ss-pending-sha'); } catch { /* нет */ }
         stageEl.textContent = 'Ошибка: ' + (st.error || '');
         closeBtn.disabled = false;
         closeBtn.textContent = 'Закрыть';
@@ -187,26 +191,49 @@ async function runUpdateFlow(checkResult) {
         return;
       }
       barEl.style.width = '100%';
-      // Сервер перезапускается — ждём новую сборку
+      // Сервер перезапускается — ждём новую сборку и перезагружаемся сразу
       stageEl.textContent = st.targetShaShort
         ? `Сервер перезапускается — жду сборку ${st.targetShaShort}…`
         : 'Сервер перезапускается…';
       closeBtn.disabled = false;
       closeBtn.textContent = 'Скрыть';
-      closeBtn.addEventListener('click', () => { veil.remove(); clearInterval(waitTimer); }, { once: true });
+      closeBtn.addEventListener('click', () => veil.remove(), { once: true });
       const waitTimer = setInterval(async () => {
         try {
           const h = await api.health();
           if (h.build?.sha === targetSha) {
             clearInterval(waitTimer);
-            stageEl.textContent = 'Готово — новая версия работает. Обновляю страницу…';
-            setTimeout(() => location.reload(), 900);
+            try { localStorage.removeItem('ss-pending-sha'); } catch { /* нет */ }
+            stageEl.textContent = 'Готово — новая версия работает. Перезагружаю страницу…';
+            setTimeout(() => location.reload(), 350);
           }
         } catch { /* сервер ещё поднимается */ }
-      }, 900);
+      }, 700);
     }
   }, 900);
 }
+
+// Догоняющая перезагрузка: если оверлей обновления закрыли или страница
+// осталась со старого сервера — перезагружаемся, как только сборка совпала.
+(function pendingShaWatch() {
+  let sha = null;
+  try { sha = localStorage.getItem('ss-pending-sha'); } catch { /* нет */ }
+  if (!sha) return;
+  let stale = 0;
+  const t = setInterval(async () => {
+    let h;
+    try { h = await api.health(); } catch { return; }
+    if (h.build?.sha === sha) {
+      clearInterval(t);
+      try { localStorage.removeItem('ss-pending-sha'); } catch { /* нет */ }
+      location.reload();
+    } else if (++stale >= 4 && h.build?.sha) {
+      // сервер поднялся на другой сборке — метка устарела
+      clearInterval(t);
+      try { localStorage.removeItem('ss-pending-sha'); } catch { /* нет */ }
+    }
+  }, 2000);
+})();
 
 // ---------- Топбар ----------
 function buildTopbar() {

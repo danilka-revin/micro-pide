@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { getDeviceReport } from './devices.mjs';
 import { startScan, stopScan, cleanup, OBJECT_LIST } from './scanner.mjs';
+import { bridge } from './capture.mjs';
 import { saveScan, listScans, readMesh, deleteScan, renameScan } from './scans.mjs';
 import { checkUpdate, runUpdate, updateStatus, getBuildInfo } from './updater.mjs';
 
@@ -104,6 +105,14 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/devices' && req.method === 'GET') {
       return json(res, 200, await getDeviceReport());
     }
+    if (p === '/api/capture/diag' && req.method === 'GET') {
+      return json(res, 200, await bridge.diag());
+    }
+    if (p === '/api/app/quit' && req.method === 'POST') {
+      // Отвечаем сразу, затем аккуратно глушим приложение
+      setTimeout(() => shutdownApp(), 300);
+      return json(res, 200, { ok: true });
+    }
     if (p === '/api/objects' && req.method === 'GET') {
       return json(res, 200, { objects: OBJECT_LIST });
     }
@@ -185,6 +194,16 @@ const interval = setInterval(() => {
   }
 }, 30000);
 interval.unref();
+
+// Остановка приложения (кнопка в настройках): мост, сокеты, сервер, процесс.
+function shutdownApp() {
+  console.log('Останавливаю Sense Studio…');
+  try { bridge.kill(); } catch { /* уже мёртв */ }
+  try { clearInterval(interval); } catch { /* ещё не тикал */ }
+  try { for (const c of wss.clients) c.terminate(); } catch { /* пусто */ }
+  try { server.close(() => process.exit(0)); } catch { /* уже закрыт */ }
+  setTimeout(() => process.exit(0), 1000);
+}
 
 // Слушаем порт с повторами: updater перезапускает сервер, и новый процесс
 // может стартовать, пока старый ещё не отпустил порт.

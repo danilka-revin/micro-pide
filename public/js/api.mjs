@@ -99,6 +99,8 @@ async function req(url, opts) {
 export const api = {
   health: () => req('/api/health'),
   devices: () => req('/api/devices'),
+  captureDiag: () => req('/api/capture/diag'),
+  quitApp: () => req('/api/app/quit', { method: 'POST' }),
   objects: () => req('/api/objects'),
   scans: () => req('/api/scans'),
   deleteScan: (id) => req(`/api/scans/${id}`, { method: 'DELETE' }),
