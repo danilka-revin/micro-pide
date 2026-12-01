@@ -162,11 +162,11 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
-  ws.on('message', (data) => {
+  ws.on('message', async (data) => {
     let msg;
     try { msg = JSON.parse(data.toString('utf8')); } catch { return; }
     if (msg.type === 'scan-start') {
-      startScan(ws, msg.params || {});
+      await startScan(ws, msg.params || {});
     } else if (msg.type === 'scan-stop') {
       stopScan(ws);
     } else if (msg.type === 'ping') {
