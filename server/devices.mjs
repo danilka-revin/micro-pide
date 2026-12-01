@@ -149,6 +149,17 @@ function findLibWindows(paths) {
   return null;
 }
 
+async function checkPyrealsense() {
+  const candidates = os.platform() === 'win32' ? [['python'], ['py']] : [['python3'], ['python']];
+  for (const [py] of candidates) {
+    const v = await run(py, ['--version'], 4000);
+    if (!v.ok) continue;
+    const mod = await run(py, ['-c', 'import pyrealsense2'], 6000);
+    return { found: mod.ok, python: py, detail: mod.ok ? `pyrealsense2 доступен (${py})` : `модуль pyrealsense2 не найден (${py}) — pip install pyrealsense2` };
+  }
+  return { found: false, python: null, detail: 'python не найден — для съёмки нужен Python + pip install pyrealsense2' };
+}
+
 export async function getDeviceReport() {
   const platform = os.platform();
   const [usb, videoNodes] = await Promise.all([listUsb(), listVideoNodes()]);
@@ -189,6 +200,8 @@ export async function getDeviceReport() {
     });
   }
 
+  const pyrealsense = await checkPyrealsense();
+
   const backends = [
     {
       id: 'demo',
@@ -210,22 +223,30 @@ export async function getDeviceReport() {
       id: 'librealsense',
       name: 'librealsense2',
       device: '3D Systems Sense 2 · Intel RealSense SR300/R200',
-      status: realsensePath ? 'ready' : 'not-found',
-      detail: realsensePath
-        ? `Найдено: ${realsensePath}`
-        : 'librealsense2 не найдена. Linux: apt install librealsense2-dev (или сборка из исходников). Windows: Intel RealSense SDK 2.0',
+      status: realsensePath || pyrealsense.found ? 'ready' : 'not-found',
+      detail: [
+        realsensePath ? `Найдено: ${realsensePath}` : 'librealsense2 не найдена (SDK Intel RealSense 2.0)',
+        pyrealsense.found
+          ? `мост съёмки: ${pyrealsense.detail}`
+          : 'мост съёмки: ' + pyrealsense.detail,
+      ].join(' · '),
     },
   ];
 
-  // Готовность реального сканера: устройство воткнуто и для него есть бэкенд
+  // Готовность реального сканера: устройство воткнуто и есть мост съёмки
   let scannerReady = false;
   let scannerHint = null;
   let scannerBlocker = null;
   if (devices.length) {
     const withBackend = devices.find((d) => backends.find((b) => b.id === d.backend && b.status === 'ready'));
     if (withBackend) {
-      scannerReady = true;
-      scannerHint = withBackend.hint;
+      const needBridge = withBackend.backend === 'librealsense' && !pyrealsense.found;
+      if (needBridge) {
+        scannerBlocker = `Сканер виден (${withBackend.hint}), но нет моста съёмки pyrealsense2 — pip install pyrealsense2`;
+      } else {
+        scannerReady = true;
+        scannerHint = withBackend.hint;
+      }
     } else {
       const d = devices[0];
       scannerBlocker = `Сканер виден (${d.hint}), но нет библиотеки ${d.backend === 'openni2' ? 'OpenNI2' : 'librealsense2'} — установите её (см. инструкции ниже)`;
@@ -242,6 +263,8 @@ export async function getDeviceReport() {
     devices,
     backends,
     videoNodes,
+    pyrealsense,
+    captureReady: pyrealsense.found,
     scannerReady,
     scannerHint,
     scannerBlocker,

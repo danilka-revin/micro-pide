@@ -32,6 +32,10 @@ export function renderScanView(root, { state }) {
       <div class="card">
         <div class="card-title">${icon('SlidersHorizontal')}<span>Съёмка</span></div>
         <div id="objectSlot"></div>
+        <div class="field" id="sourceField" style="display:none">
+          <div class="field-head"><span class="label">Источник данных</span></div>
+          <div id="sourceSlot"></div>
+        </div>
         <div class="field">
           <div class="field-head"><span class="label">Качество</span></div>
           <div id="qualitySlot"></div>
@@ -58,7 +62,7 @@ export function renderScanView(root, { state }) {
             <div class="scan-metric"><div class="k">Время</div><div class="v" id="mTime">0 с</div></div>
           </div>
         </div>
-        <p style="font-size:12px;color:var(--tx3);margin-top:12px">Пробел — начать или остановить. В предпросмотре работает демонстрационный сканер, на машине со сканером — реальное устройство.</p>
+        <p style="font-size:12px;color:var(--tx3);margin-top:12px" id="sessionHint">Пробел — начать или остановить. В предпросмотре работает демонстрационный сканер, на машине со сканером — реальное устройство.</p>
       </div>
       <div class="card" id="resultCard" style="display:none">
         <div class="card-title">${icon('Package')}<span>Результат</span></div>
@@ -82,7 +86,7 @@ export function renderScanView(root, { state }) {
   state.scanViewport = vp;
 
   // ---------- Параметры ----------
-  const params = state.scanParams || (state.scanParams = { object: 'vase', quality: 'standard', noise: null, holes: null, density: 1, texture: true, seed: null });
+  const params = state.scanParams || (state.scanParams = { object: 'vase', quality: 'standard', noise: null, holes: null, density: 1, texture: true, seed: null, backend: 'auto' });
 
   api.objects().then(({ objects }) => {
     const slot = view.querySelector('#objectSlot');
@@ -93,6 +97,27 @@ export function renderScanView(root, { state }) {
       onChange: (v) => { params.object = v; },
     }));
   });
+
+  // Источник данных: реальный Sense 2 (через pyrealsense2-мост) или демо-синтез
+  const sessionHint = view.querySelector('#sessionHint');
+  const HINT_DEMO = 'Пробел — начать или остановить. Демо-сканер синтезирует облако и меш по профилю объекта.';
+  const HINT_REAL = 'Реальная съёмка Sense 2: держите камеру неподвижно, кнопка снимает вспышку ~2 с — медианное облако и 2.5D-меш с текстурой. Один снимок — одна сторона объекта.';
+  function syncHint() { sessionHint.textContent = params.backend === 'auto' && realAvailable ? HINT_REAL : HINT_DEMO; }
+  let realAvailable = false;
+  api.devices().then((r) => {
+    realAvailable = !!(r.captureReady && (r.devices || []).some((d) => d.backend === 'librealsense'));
+    const slot = view.querySelector('#sourceSlot');
+    view.querySelector('#sourceField').style.display = '';
+    slot.appendChild(segmented({
+      options: realAvailable
+        ? [{ value: 'auto', label: 'Реальный сканер' }, { value: 'demo', label: 'Демо' }]
+        : [{ value: 'demo', label: 'Демо' }],
+      value: realAvailable ? params.backend : 'demo',
+      onChange: (v) => { params.backend = v; syncHint(); },
+    }));
+    if (!realAvailable) params.backend = 'demo';
+    syncHint();
+  }).catch(() => syncHint());
 
   const qualityMaps = {
     draft: { noise: 0.85, holes: 11, density: 0.7 },
@@ -180,6 +205,7 @@ export function renderScanView(root, { state }) {
   let startTime = 0;
   let timerId = null;
   let silhouette = null;
+  let realMode = false;
   let unsubscribe = null;
 
   function setPhase(label, spin = true) {
@@ -209,11 +235,11 @@ export function renderScanView(root, { state }) {
     progressBlock.style.display = '';
     scanBtn.style.display = 'none';
     stopBtn.style.display = '';
-    laser.style.display = '';
+    laser.style.display = 'none'; // появится по scan-started (только демо-режим с силуэтом)
     laser.dataset.label = 'проход 1';
     depthHint.style.display = 'none';
-    depthState.textContent = 'съёмка';
-    setPhase('Инициализация ИК-проектора');
+    depthState.textContent = 'подготовка';
+    setPhase('Подготовка сканера');
     progressFill.style.width = '2%';
     timerId = setInterval(() => {
       mTime.textContent = Math.round((performance.now() - startTime) / 1000) + ' с';
@@ -267,8 +293,17 @@ export function renderScanView(root, { state }) {
 
   const handler = (msg) => {
     switch (msg.type) {
+      case 'scan-fallback':
+        toast('Реальная съёмка недоступна: ' + (msg.reason || 'мост не готов') + ' — работает демо-сканер', 'info', 5200);
+        break;
       case 'scan-started':
         silhouette = msg.silhouette;
+        realMode = msg.mode === 'real';
+        if (!realMode) {
+          laser.style.display = '';
+          laser.dataset.label = 'проход 1';
+        }
+        depthState.textContent = msg.mode === 'real' ? 'съёмка · ' + (msg.device || 'RealSense') : 'съёмка';
         mPoints.textContent = '0';
         drawDepth(true);
         break;
@@ -282,9 +317,13 @@ export function renderScanView(root, { state }) {
         break;
       case 'scan-progress': {
         progressFill.style.width = Math.round(msg.progress * 100) + '%';
-        const h = (silhouette ? silhouette.height : 180) * msg.progress;
-        const sp = vp.worldToScreen({ x: 0, y: h, z: 0 });
-        if (sp) laser.style.top = Math.max(0, Math.min(vpArea.clientHeight - 2, sp.y)) + 'px';
+        if (msg.frames) { lastFrames = { f: msg.frames, t: msg.total }; setPhase(`Съёмка — кадр ${msg.frames} из ${msg.total}`, true); }
+        else { lastFrames = null; setPhase('Обработка облака точек', true); }
+        if (!realMode) {
+          const h = (silhouette ? silhouette.height : 180) * msg.progress;
+          const sp = vp.worldToScreen({ x: 0, y: h, z: 0 });
+          if (sp) laser.style.top = Math.max(0, Math.min(vpArea.clientHeight - 2, sp.y)) + 'px';
+        }
         drawDepth();
         break;
       }
@@ -328,10 +367,11 @@ export function renderScanView(root, { state }) {
   const dc = view.querySelector('#depthCanvas');
   const dctx = dc.getContext('2d');
   let lastDrawSeed = 0;
+  let lastFrames = null;
   function drawDepth(force = false) {
     const w = dc.width, h = dc.height;
     if (!scanning) return;
-    if (!silhouette) return;
+    if (!silhouette) { drawDepthReal(w, h); return; }
     const t = performance.now();
     if (!force && t - lastDrawSeed < 120) return;
     lastDrawSeed = t;
@@ -385,6 +425,36 @@ export function renderScanView(root, { state }) {
     dctx.fillStyle = line;
     dctx.font = '10px ' + css.getPropertyValue('--mono');
     dctx.fillText(Math.round(prog * H) + ' мм', 8, ly - 4);
+  }
+
+  // Карточка глубины в реальном режиме: шум датчика + линия прогресса вспышки
+  function drawDepthReal(w, h) {
+    const t = performance.now();
+    if (!force && t - lastDrawSeed < 120) return;
+    lastDrawSeed = t;
+    const css = getComputedStyle(document.documentElement);
+    const bg = css.getPropertyValue('--vp').trim() || '#101011';
+    const line = css.getPropertyValue('--accent').trim() || '#3ec9b6';
+    const tx3 = css.getPropertyValue('--tx3').trim() || '#85858b';
+    dctx.fillStyle = bg;
+    dctx.fillRect(0, 0, w, h);
+    dctx.fillStyle = tx3;
+    dctx.globalAlpha = 0.14;
+    for (let i = 0; i < 150; i++) dctx.fillRect(Math.random() * w, Math.random() * h, 1.2, 1.2);
+    dctx.globalAlpha = 1;
+    const prog = parseFloat(progressFill.style.width) / 100 || 0;
+    const ly = 10 + prog * (h - 20);
+    dctx.strokeStyle = line;
+    dctx.lineWidth = 1.6;
+    dctx.beginPath();
+    dctx.moveTo(6, ly);
+    dctx.lineTo(w - 6, ly);
+    dctx.stroke();
+    dctx.lineWidth = 1;
+    dctx.fillStyle = line;
+    dctx.font = '10px ' + css.getPropertyValue('--mono');
+    const label = lastFrames ? `кадр ${lastFrames.f}/${lastFrames.t}` : 'приём кадров';
+    dctx.fillText(label, 8, ly - 4);
   }
 
   // ---------- Очистка ----------

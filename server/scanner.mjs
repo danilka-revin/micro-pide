@@ -3,6 +3,7 @@
 // Тот же поток событий, что выдаёт реальный бэкенд, поэтому клиент не различает режимы.
 
 import crypto from 'node:crypto';
+import { bridge } from './capture.mjs';
 
 // ---------- Профили объектов (тела вращения, размеры в мм) ----------
 
@@ -277,7 +278,117 @@ function sendMesh(ws, mesh, hasColors) {
   ws.send(Buffer.concat([header, body]));
 }
 
-export function startScan(ws, params = {}) {
+// Реальная съёмка (Sense 2 через pyrealsense2-мост). Параметры качества →
+// длительность вспышки и шаг прореживания сетки глубины.
+const QUALITY_REAL = {
+  draft:    { frames: 30,  decimate: 4, preview_stride: 6 },
+  standard: { frames: 60,  decimate: 2, preview_stride: 6 },
+  high:     { frames: 105, decimate: 2, preview_stride: 6 },
+};
+
+const MAX_LIVE_POINTS = 350000; // потолок живого облака на клиента
+
+async function startRealScan(ws, params = {}) {
+  const q = QUALITY_REAL[params.quality] || QUALITY_REAL.standard;
+  const cfg = {
+    width: 640, height: 480, fps: 30,
+    frames: q.frames, decimate: q.decimate, preview_stride: q.preview_stride,
+    max_z_mm: 3000,
+  };
+  const started = await bridge.request({ cmd: 'start', config: cfg }, (e) => e.event === 'started' || e.event === 'error', 10000);
+  if (!started || started.event !== 'started') {
+    const reason = started?.detail || started?.code || 'хелпер съёмки не ответил';
+    sendJson(ws, { type: 'scan-fallback', reason });
+    return startDemoScan(ws, params);
+  }
+
+  const id = crypto.randomUUID();
+  const session = {
+    id, ws, type: 'real',
+    startedAt: Date.now(),
+    pointsSent: 0,
+    unsubscribe: null,
+    device: bridge.devices[0]?.name || 'RealSense',
+  };
+  sessions.set(id, session);
+
+  sendJson(ws, {
+    type: 'scan-started',
+    mode: 'real',
+    id,
+    device: session.device,
+    silhouette: null,
+    estimatedPoints: null,
+  });
+
+  const finish = () => {
+    session.unsubscribe?.();
+    sessions.delete(id);
+  };
+
+  session.unsubscribe = bridge.onEvent((ev) => {
+    if (session.ws !== ws || !sessions.has(id)) return;
+    if (ev.type === 'points') {
+      if (session.pointsSent >= MAX_LIVE_POINTS) return;
+      const count = ev.count;
+      sendPoints(ws, ev.positions, ev.colors, 0, count);
+      session.pointsSent += count;
+      return;
+    }
+    if (ev.type === 'mesh') {
+      session.lastMesh = { nv: ev.nv, nf: ev.nf };
+      sendJson(ws, {
+        type: 'scan-mesh-meta',
+        vertices: ev.nv,
+        triangles: ev.nf,
+        object: session.device,
+        elapsed: Date.now() - session.startedAt,
+      });
+      sendMesh(ws, { positions: ev.positions, colors: ev.colors, indices: ev.indices }, !!ev.colors);
+      return;
+    }
+    switch (ev.event) {
+      case 'progress':
+        sendJson(ws, {
+          type: 'scan-progress',
+          progress: Math.min(0.95, (ev.frames || 0) / Math.max(1, ev.total || 1)),
+          frames: ev.frames,
+          total: ev.total,
+          points: session.pointsSent,
+        });
+        break;
+      case 'done':
+        sendJson(ws, { type: 'scan-done', elapsed: ev.elapsed || Date.now() - session.startedAt, mode: 'real', framesUsed: ev.frames_used });
+        finish();
+        break;
+      case 'error':
+        sendJson(ws, { type: 'scan-error', message: (ev.detail || ev.code || 'ошибка съёмки') + (ev.code ? ' [' + ev.code + ']' : '') });
+        finish();
+        break;
+      case 'cancelled':
+        sendJson(ws, { type: 'scan-stopped', points: session.pointsSent, elapsed: Date.now() - session.startedAt });
+        finish();
+        break;
+      default:
+        break;
+    }
+  });
+
+  return id;
+}
+
+export async function startScan(ws, params = {}) {
+  // backend: 'auto' — реальный сканер, если доступен; 'demo' — всегда синтез
+  if ((params.backend === 'auto' || params.backend == null) && (await bridge.available())) {
+    return startRealScan(ws, params);
+  }
+  if (params.backend === 'auto' && !bridge.pyrealsense) {
+    sendJson(ws, { type: 'scan-fallback', reason: bridge.lastError || 'мост съёмки не готов' });
+  }
+  return startDemoScan(ws, params);
+}
+
+function startDemoScan(ws, params = {}) {
   const id = crypto.randomUUID();
   const objectId = params.object || 'vase';
   const seed = params.seed != null ? Number(params.seed) : (Math.floor(Math.random() * 1e9));
@@ -379,6 +490,10 @@ export function startScan(ws, params = {}) {
 export function stopScan(ws) {
   for (const [id, s] of sessions) {
     if (s.ws === ws) {
+      if (s.type === 'real') {
+        bridge.stopSession(); // хелпер пришлёт 'cancelled' — сессию закроет обработчик
+        continue;
+      }
       s.stopped = true;
       if (s.timer) clearTimeout(s.timer);
       if (s.timer && s.timer.unref) s.timer.unref?.();
@@ -392,8 +507,10 @@ export function stopScan(ws) {
 export function cleanup(ws) {
   for (const [id, s] of sessions) {
     if (s.ws === ws) {
+      if (s.type === 'real') bridge.stopSession();
       s.stopped = true;
       try { clearTimeout(s.timer); clearInterval(s.timer); } catch {}
+      s.unsubscribe?.();
       sessions.delete(id);
     }
   }
