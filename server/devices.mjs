@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { bridge } from './capture.mjs';
 
 // Известные камеры: vid → { pid → описание }; pid null = весь VID
 const KNOWN_DEVICES = [
@@ -149,15 +150,46 @@ function findLibWindows(paths) {
   return null;
 }
 
-async function checkPyrealsense() {
-  const candidates = os.platform() === 'win32' ? [['python'], ['py']] : [['python3'], ['python']];
-  for (const [py] of candidates) {
-    const v = await run(py, ['--version'], 4000);
-    if (!v.ok) continue;
-    const mod = await run(py, ['-c', 'import pyrealsense2'], 6000);
-    return { found: mod.ok, python: py, detail: mod.ok ? `pyrealsense2 доступен (${py})` : `модуль pyrealsense2 не найден (${py}) — pip install pyrealsense2` };
+/**
+ * Опрос моста съёмки: детект python/pyrealsense2 + список камер через хелпер.
+ * Мост — авторитетный источник: он видит камеру даже если разбор USB-таблицы
+ * ОС не сработал. Ограничен по времени, чтобы /api/devices не вис.
+ */
+async function bridgeReport() {
+  try {
+    const py = await bridge.detect();
+    const found = !!(py && bridge.pyrealsense);
+    const out = {
+      found,
+      python: bridge.pythonCmd,
+      detail: found
+        ? `pyrealsense2 доступен (${bridge.pythonCmd})`
+        : (bridge.lastError || 'мост съёмки не готов'),
+      devices: [],
+    };
+    // без модуля хелпер не запустится — не тратим время (кроме тестового двойника)
+    if (found || process.env.SENSE_CAPTURE_HELPER) {
+      const alive = await Promise.race([
+        bridge.ensure(),
+        new Promise((r) => setTimeout(() => r(false), 10000)),
+      ]);
+      if (alive) {
+        const e = await Promise.race([
+          bridge.enumerate(8000),
+          new Promise((r) => setTimeout(() => r(null), 8500)),
+        ]);
+        out.devices = (e?.devices || bridge.devices || []).map((d) => ({
+          name: d.name || 'RealSense',
+          serial: d.serial || null,
+          firmware: d.firmware || null,
+          source: 'bridge',
+        }));
+      }
+    }
+    return out;
+  } catch (err) {
+    return { found: false, python: null, detail: String(err.message || err), devices: [] };
   }
-  return { found: false, python: null, detail: 'python не найден — для съёмки нужен Python + pip install pyrealsense2' };
 }
 
 export async function getDeviceReport() {
@@ -200,7 +232,7 @@ export async function getDeviceReport() {
     });
   }
 
-  const pyrealsense = await checkPyrealsense();
+  const pyrealsense = await bridgeReport();
 
   const backends = [
     {
@@ -226,27 +258,27 @@ export async function getDeviceReport() {
       status: realsensePath || pyrealsense.found ? 'ready' : 'not-found',
       detail: [
         realsensePath ? `Найдено: ${realsensePath}` : 'librealsense2 не найдена (SDK Intel RealSense 2.0)',
-        pyrealsense.found
-          ? `мост съёмки: ${pyrealsense.detail}`
-          : 'мост съёмки: ' + pyrealsense.detail,
+        'мост съёмки: ' + pyrealsense.detail,
       ].join(' · '),
     },
   ];
 
-  // Готовность реального сканера: устройство воткнуто и есть мост съёмки
+  // Готовность реального сканера: камеру видит мост pyrealsense2 (авторитетно)
+  // ИЛИ она распознана по USB и для неё есть готовый бэкенд.
+  const bridgeHasCam = pyrealsense.devices.length > 0;
   let scannerReady = false;
   let scannerHint = null;
   let scannerBlocker = null;
-  if (devices.length) {
+  if (bridgeHasCam) {
+    scannerReady = true;
+    scannerHint = pyrealsense.devices[0].name;
+  } else if (devices.length) {
     const withBackend = devices.find((d) => backends.find((b) => b.id === d.backend && b.status === 'ready'));
-    if (withBackend) {
-      const needBridge = withBackend.backend === 'librealsense' && !pyrealsense.found;
-      if (needBridge) {
-        scannerBlocker = `Сканер виден (${withBackend.hint}), но нет моста съёмки pyrealsense2 — pip install pyrealsense2`;
-      } else {
-        scannerReady = true;
-        scannerHint = withBackend.hint;
-      }
+    if (withBackend && withBackend.backend === 'librealsense' && pyrealsense.found) {
+      scannerBlocker = `Сканер на шине (${withBackend.hint}), мост pyrealsense2 работает, но камера не отвечает: проверьте USB 3.0 (напрямую, без хабов) и закройте другие программы, которые могли занять камеру`;
+    } else if (withBackend) {
+      scannerReady = true;
+      scannerHint = withBackend.hint;
     } else {
       const d = devices[0];
       scannerBlocker = `Сканер виден (${d.hint}), но нет библиотеки ${d.backend === 'openni2' ? 'OpenNI2' : 'librealsense2'} — установите её (см. инструкции ниже)`;
@@ -261,6 +293,7 @@ export async function getDeviceReport() {
     usbCount: usb.length,
     usb,
     devices,
+    captureDevices: pyrealsense.devices,
     backends,
     videoNodes,
     pyrealsense,

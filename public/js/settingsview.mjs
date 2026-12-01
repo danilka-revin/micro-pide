@@ -1,9 +1,9 @@
 // Настройки: тема, акцент, интерфейс, единицы, экспорт/импорт.
 
 import { icon, el } from './icons.mjs';
-import { card, sliderField, toggleRow, segmented, toast } from './widgets.mjs';
+import { card, sliderField, toggleRow, segmented, toast, dialog } from './widgets.mjs';
 import { THEMES, ACCENTS, get, set, exportSettings, importSettings, DEFAULTS } from './theme.mjs';
-import { downloadJSON } from './api.mjs';
+import { downloadJSON, api } from './api.mjs';
 import { app } from './app.mjs';
 
 export function renderSettingsView(root, { state }) {
@@ -14,6 +14,7 @@ export function renderSettingsView(root, { state }) {
     <div id="accentCard"></div>
     <div id="uiCard"></div>
     <div id="dataCard"></div>
+    <div id="appCard"></div>
   </div></div>`);
   root.appendChild(page);
 
@@ -119,6 +120,42 @@ export function renderSettingsView(root, { state }) {
       draw();
       refreshViewport();
       toast('Настройки сброшены', 'ok');
+    });
+
+    // Приложение: версия, сборка, остановка
+    const apc = card('Приложение', { ico: 'Power' });
+    const meta = el(`<p class="mono" style="font-size:12px;color:var(--tx3);margin:0 0 12px">загружаю…</p>`);
+    apc.appendChild(meta);
+    api.health().then((h) => {
+      meta.textContent = `v${h.version} · сборка ${h.build?.shaShort || '—'} (${h.build?.source || '—'}) · Node ${h.node}`;
+    }).catch(() => { meta.textContent = 'сервер недоступен'; });
+    const stopRow = el(`<div class="row">
+      <button class="btn btn-danger" id="quitBtn">${icon('Power')}Завершить работу студии</button>
+    </div>`);
+    apc.appendChild(stopRow);
+    apc.appendChild(el(`<p style="font-size:12px;color:var(--tx3);margin-top:10px">Останавливает сервер студии: окно приложения на Windows закроется, в Linux процесс завершится. Библиотека сканов хранится на диске и не теряется.</p>`));
+    page.querySelector('#appCard').innerHTML = '';
+    page.querySelector('#appCard').appendChild(apc);
+    stopRow.querySelector('#quitBtn').addEventListener('click', async () => {
+      const ok = await dialog({
+        title: 'Остановить студию?',
+        text: 'Сервер завершит работу: активная съёмка остановится, окно приложения закроется. Сканы и настройки сохранены — они на диске.',
+        actions: [
+          { label: 'Отмена', value: false },
+          { label: 'Остановить', value: true, kind: 'btn-danger', primary: true },
+        ],
+      });
+      if (!ok) return;
+      try { await api.quitApp(); } catch { /* сервер уже ушёл */ }
+      document.body.appendChild(el(`<div class="dialog-veil"><div class="dialog" style="width:440px">
+        <div class="dialog-title">Sense Studio остановлена</div>
+        <div class="dialog-text">Сервер выключен. Эту вкладку можно закрыть; запустить студию заново можно ярлыком или установочным скриптом.</div>
+        <div class="dialog-actions"><button class="btn" id="quitClose">Понятно</button></div>
+      </div></div>`));
+      const nav = document.getElementById('navDeviceState');
+      if (nav) nav.innerHTML = `<span class="dot err"></span><span>Сервер остановлен</span>`;
+      document.body.querySelector('#quitClose')?.addEventListener('click', () => window.close(), { once: true });
+      window.close();
     });
 
     const hexInput = page.querySelector('#accentHex');

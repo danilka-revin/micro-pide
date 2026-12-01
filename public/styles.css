@@ -699,3 +699,7 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius
 :root[data-density="compact"] .btn { height: 32px; }
 :root[data-density="compact"] .sidepanel { padding: 12px 10px 20px; }
 :root[data-density="compact"] .card { padding: 12px; }
+
+/* Диагностика моста съёмки */
+.diag-out .diag-row { padding: 3px 0; }
+.diag-out .code { font-size: 12px; padding: 3px 8px; }

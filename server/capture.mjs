@@ -40,6 +40,7 @@ export class CaptureBridge {
     this.lastError = null;
     this.pythonCmd = null;
     this.pyrealsense = false;
+    this.probes = [];
     this._detectPromise = null;
   }
 
@@ -61,28 +62,116 @@ export class CaptureBridge {
     }
   }
 
+  /**
+   * Кандидаты python: env → имена из PATH → известные каталоги установки.
+   * Каталоги нужны, когда студия была запущена раньше установки Python:
+   * её процесс держит старый PATH, а явные пути находят нового python.
+   */
+  _candidates() {
+    const out = [];
+    const push = (c) => { if (c && !out.includes(c)) out.push(c); };
+    push(process.env.SENSE_PYTHON);
+    if (process.platform === 'win32') {
+      push('python');
+      push('py');
+      const bases = [];
+      if (process.env.LOCALAPPDATA) bases.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Python'));
+      bases.push('C:\\Program Files\\Python', 'C:\\Program Files (x86)\\Python', 'C:\\Python');
+      for (const b of bases) {
+        let entries = [];
+        try { entries = fs.readdirSync(b); } catch { /* нет каталога — пропускаем */ }
+        for (const e of entries) {
+          if (/^Python3\d{2}$/.test(e)) push(path.join(b, e, 'python.exe'));
+        }
+      }
+      if (process.env.LOCALAPPDATA) push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Python', 'Launcher', 'py.exe'));
+      push('C:\\Windows\\py.exe');
+    } else {
+      push('python3');
+      push('python');
+      push('/usr/local/bin/python3');
+      push('/usr/bin/python3');
+    }
+    return out;
+  }
+
+  /** Проверка одного кандидата: живой? какая версия? есть ли pyrealsense2? */
+  async _probe(cmd) {
+    const v = await run(cmd, ['--version'], 5000);
+    if (!v.ok) {
+      const why = (v.stderr || v.stdout || '').split('\n')[0].slice(0, 140) || 'не запускается';
+      return { cmd, ok: false, version: null, importOk: false, detail: why };
+    }
+    const version = (v.stderr || v.stdout || '').trim().split('\n')[0].replace(/^Python\s*/i, '') || null;
+    const mod = await run(cmd, ['-c', 'import pyrealsense2'], 8000);
+    const err = mod.ok ? null : ((mod.stderr || '').split('\n')[0].slice(0, 160) || 'модуль не найден');
+    return { cmd, ok: true, version, importOk: mod.ok, detail: mod.ok ? 'pyrealsense2 доступен' : 'нет pyrealsense2: ' + err };
+  }
+
   async detect() {
     if (this._detectPromise) return this._detectPromise;
     this._detectPromise = (async () => {
-      const candidates = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
-      for (const py of candidates) {
-        const v = await run(py, ['--version'], 4000);
-        if (!v.ok) continue;
-        const mod = await run(py, ['-c', 'import pyrealsense2'], 6000);
-        this.pythonCmd = py;
-        this.pyrealsense = mod.ok;
-        if (!mod.ok) this.lastError = 'модуль pyrealsense2 не найден у ' + py;
-        return py;
+      if (this.pyrealsense && this.pythonCmd) return this.pythonCmd; // рабочая связка уже найдена
+      let withModule = null;
+      let anyPython = null;
+      const probed = [];
+      for (const cmd of this._candidates()) {
+        const p = await this._probe(cmd);
+        probed.push(p);
+        if (p.ok && !anyPython) anyPython = p;
+        if (p.ok && p.importOk) { withModule = p; break; }
       }
-      this.lastError = 'python не найден';
-      this.pythonCmd = null;
-      return null;
+      this.probes = probed;
+      const sel = withModule || anyPython;
+      if (!sel) {
+        this.pythonCmd = null;
+        this.pyrealsense = false;
+        this.lastError = 'python не найден (проверял: ' + probed.map((p) => p.cmd).join(', ') + ')';
+        return null;
+      }
+      this.pythonCmd = sel.cmd;
+      this.pyrealsense = !!withModule;
+      this.lastError = withModule ? null : (sel.detail || 'модуль pyrealsense2 не найден в ' + sel.cmd);
+      return this.pythonCmd;
     })();
     try {
       return await this._detectPromise;
     } finally {
-      setTimeout(() => { this._detectPromise = null; }, 15000);
+      setTimeout(() => { this._detectPromise = null; }, 5000);
     }
+  }
+
+  /** Полная диагностика для страницы «Подключение»: все кандидаты, мост, камеры. */
+  async diag() {
+    const probed = [];
+    for (const cmd of this._candidates()) {
+      const p = await this._probe(cmd);
+      probed.push(p);
+      if (p.ok && p.importOk) break; // нашли рабочую — дальше не дёргаем систему
+    }
+    this.probes = probed;
+    const sel = probed.find((p) => p.ok && p.importOk) || probed.find((p) => p.ok) || null;
+    this.pythonCmd = sel?.cmd || null;
+    this.pyrealsense = !!sel?.importOk;
+    this.lastError = sel
+      ? (sel.importOk ? null : (sel.detail || 'модуль pyrealsense2 не найден'))
+      : this.lastError;
+    const alive = await this.ensure();
+    let devices = [];
+    if (alive) {
+      try { const e = await this.enumerate(9000); devices = e.devices || []; } catch { /* не отвечает */ }
+    }
+    return {
+      platform: process.platform,
+      helper: HELPER,
+      helperExists: fs.existsSync(HELPER),
+      candidates: probed,
+      pythonCmd: this.pythonCmd,
+      pyrealsense: this.pyrealsense,
+      bridgeAlive: alive,
+      devices,
+      lastError: this.lastError,
+    };
   }
 
   async ensure() {

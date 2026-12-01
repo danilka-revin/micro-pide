@@ -105,7 +105,7 @@ export function renderScanView(root, { state }) {
   function syncHint() { sessionHint.textContent = params.backend === 'auto' && realAvailable ? HINT_REAL : HINT_DEMO; }
   let realAvailable = false;
   api.devices().then((r) => {
-    realAvailable = !!(r.captureReady && (r.devices || []).some((d) => d.backend === 'librealsense'));
+    realAvailable = (r.captureDevices || []).length > 0;
     const slot = view.querySelector('#sourceSlot');
     view.querySelector('#sourceField').style.display = '';
     slot.appendChild(segmented({
